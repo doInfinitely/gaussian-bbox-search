@@ -1,0 +1,13 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "gaussian-bbox-search"
+version = "0.1.0"
+description = "Differentiable Gaussian bounding-box search: gradient ascent on box corners through a frozen scorer, with sigma annealing"
+requires-python = ">=3.10"
+dependencies = ["torch", "numpy"]
+
+[tool.setuptools]
+packages = ["gbs"]
