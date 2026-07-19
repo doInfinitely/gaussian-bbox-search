@@ -43,11 +43,12 @@ class BoxResult:
         return (x1 / w, y1 / h, x2 / w, y2 / h)
 
 
-def _score(image2d, scorer, cx, cy, w, h, sigma, out, context):
+def _score(image2d, scorer, cx, cy, w, h, sigma, out, context,
+           stretch):
     x1 = cx - w / 2
     y1 = cy - h / 2
     crop = gaussian_crop(image2d, x1, y1, x1 + w, y1 + h, sigma, out,
-                         context)
+                         context, stretch)
     return scorer(crop)
 
 
@@ -121,13 +122,15 @@ def search(image: torch.Tensor, scorer: Scorer, *, init: str = "grid",
            schedule: Sequence[tuple[float, int]] = DEFAULT_SCHEDULE,
            scales: Sequence[float] | None = None,
            min_size: float = 4.0, topk: int = 1, context: float = 0.0,
+           stretch: bool = False,
            seed: int | None = 1234) -> list[BoxResult]:
     """Find the box(es) maximizing `scorer` in `image`.
 
     image: (H, W) or (1, H, W) float tensor in [0, 1].
     init: "grid" (tiled, exhaustive) or "shotgun" (random, n_boxes).
     context: surround fraction passed to the crop; match the scorer's
-    expectation (gbs.scorers.blob defaults to 0.3).
+    expectation (gbs.scorers.blob defaults to 0.3). Pair blob-style
+    scorers with stretch=True (see gaussian_crop).
     Returns `topk` BoxResults, best first, NMS-separated.
     """
     if image.dim() == 3:
@@ -149,7 +152,7 @@ def search(image: torch.Tensor, scorer: Scorer, *, init: str = "grid",
 
     with torch.no_grad():
         coarse = _score(image2d, scorer, s[:, 0], s[:, 1], s[:, 2],
-                        s[:, 3], 1.2 * sscale, out, context)
+                        s[:, 3], 1.2 * sscale, out, context, stretch)
     s = _nms(s, coarse, keep=max(refine_k, topk))
 
     cx = s[:, 0].clone().requires_grad_(True)
@@ -165,7 +168,7 @@ def search(image: torch.Tensor, scorer: Scorer, *, init: str = "grid",
             g["lr"] = max(0.35, sig * 0.55)
         for _ in range(steps):
             opt.zero_grad()
-            loss = -_score(image2d, scorer, cx, cy, w, h, sig, out, context).sum()
+            loss = -_score(image2d, scorer, cx, cy, w, h, sig, out, context, stretch).sum()
             loss.backward()
             opt.step()
             with torch.no_grad():
@@ -176,12 +179,12 @@ def search(image: torch.Tensor, scorer: Scorer, *, init: str = "grid",
 
     with torch.no_grad():
         final = _score(image2d, scorer, cx, cy, w, h,
-                       schedule[-1][0] * sscale, out, context)
+                       schedule[-1][0] * sscale, out, context, stretch)
         boxes = torch.stack([cx, cy, w, h], dim=1)
         boxes = _nms(boxes, final, keep=topk)
         rescored = _score(image2d, scorer, boxes[:, 0], boxes[:, 1],
                           boxes[:, 2], boxes[:, 3],
-                          schedule[-1][0] * sscale, out, context)
+                          schedule[-1][0] * sscale, out, context, stretch)
     results = []
     for i in range(boxes.shape[0]):
         bcx, bcy, bw, bh = (float(v) for v in boxes[i])

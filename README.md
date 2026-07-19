@@ -36,6 +36,23 @@ nx1, ny1, nx2, ny2 = best[0].normalized(img.shape[1], img.shape[0])
 Both feed the same anneal-refine loop (`DEFAULT_SCHEDULE`, sigma scaled
 by `min(H, W)/256`).
 
+## Video: a range of frames in parallel
+
+```python
+from gbs import search_video
+
+# frames: (T, H, W) tensor or list of same-size (H, W) tensors
+per_frame = search_video(frames, scorers.blob("dark"), init="shotgun",
+                         n_boxes=256, context=0.3, stretch=True, topk=3)
+per_frame[t][0].box     # best box in frame t
+```
+
+Box parameters are independent across frames, so one Adam over the
+concatenated (frame, box) population advances every frame per step —
+per-frame parallelism on CPU or GPU, batched through a frame-indexed
+crop (`gaussian_crop_frames`). Shotgun draws fresh seeds per frame;
+grid tiles each frame identically.
+
 ## Scorers
 
 A scorer maps letterboxed crops `(B, 1, out, out) → (B,)` scores,
@@ -43,8 +60,11 @@ differentiably. Built-ins (`gbs.scorers`):
 
 - `blob(polarity, context)` — training-free: mean(inside) −
   mean(surround band). Finds bright-on-dark or dark-on-bright (`"dark"`,
-  for scanned ink) content. **Pass the same `context` to `search()`** —
-  the surround band is what gives an undersized box a gradient to grow.
+  for scanned ink) content. **Pass the same `context`, plus
+  `stretch=True`, to `search()`** — the surround band is what gives an
+  undersized box a gradient to grow, and the stretch crop is what keeps
+  the inside/band split exact for non-square boxes (letterboxed, the
+  square split rewards collapsing a box's long axis — measured).
 - `template(patch)` — normalized cross-correlation against an exemplar
   crop.
 - `wrap_classifier(model, class_idx)` — any frozen classifier's

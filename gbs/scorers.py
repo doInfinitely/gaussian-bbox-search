@@ -15,14 +15,18 @@ from typing import Callable
 import torch
 
 
-def blob(polarity: str = "bright", context: float = 0.3) -> Callable:
+def blob(polarity: str = "bright", context: float = 0.3,
+         stretch: bool = True) -> Callable:
     """Score = mean(inside the box) - mean(surround band).
 
-    Pair with `search(..., context=...)` using the SAME context value:
-    the crop then shows the box in its central 1/(1+context) region
-    with a surround band around it, so growing past the content edge
-    is penalized and shrinking inside it forfeits surround contrast —
-    tight boxes are the optimum.
+    Pair with `search(..., context=C, stretch=True)` using the SAME
+    context and stretch values: the crop then shows the box in its
+    central 1/(1+context) region with a surround band around it, so
+    growing past the content edge is penalized and shrinking inside it
+    forfeits surround contrast — tight boxes are the optimum. The
+    stretch crop is what makes the split exact per-axis for non-square
+    boxes; with the letterboxed crop (stretch=False) the square split
+    rewards collapsing a box's long axis.
 
     polarity "bright": bright-on-dark content; "dark": dark-on-bright
     (scanned ink on white pages) — the crop is inverted first.
@@ -32,13 +36,13 @@ def blob(polarity: str = "bright", context: float = 0.3) -> Callable:
         if polarity == "dark":
             x = 1.0 - x
         out = x.shape[-1]
-        content = out * (1.0 - 2.0 * 0.10)         # letterbox inner
+        content = out if stretch else out * (1.0 - 2.0 * 0.10)
         half_in = content / (1.0 + context) / 2.0
         c = out / 2.0
         lo, hi = int(round(c - half_in)), int(round(c + half_in))
-        pad = int(round((out - content) / 2.0))
+        pad = 0 if stretch else int(round((out - content) / 2.0))
         inside = x[:, lo:hi, lo:hi]
-        band = x[:, pad:out - pad, pad:out - pad]
+        band = x[:, pad:out - pad, pad:out - pad] if pad else x
         n_band = band.shape[1] * band.shape[2]
         n_in = inside.shape[1] * inside.shape[2]
         surround = (band.sum((1, 2)) - inside.sum((1, 2))) / \

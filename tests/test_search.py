@@ -32,14 +32,14 @@ def scene(H=192, W=256, box=(150, 60, 210, 120)):
 def test_grid_mode():
     img, truth = scene()
     r = search(img, scorers.blob("bright"), init="grid", schedule=SHORT,
-               refine_k=8, context=0.3)
+               refine_k=8, context=0.3, stretch=True)
     assert iou(r[0].box, truth) >= 0.7, r[0]
 
 
 def test_shotgun_mode():
     img, truth = scene()
     r = search(img, scorers.blob("bright"), init="shotgun", n_boxes=256,
-               schedule=SHORT, refine_k=8, context=0.3, seed=7)
+               schedule=SHORT, refine_k=8, context=0.3, stretch=True, seed=7)
     assert iou(r[0].box, truth) >= 0.7, r[0]
 
 
@@ -47,13 +47,38 @@ def test_normalized_and_topk():
     img, truth = scene()
     img[130:170, 30:80] = 1.0                    # second, smaller blob
     r = search(img, scorers.blob("bright"), init="grid", schedule=SHORT,
-               refine_k=10, topk=2, context=0.3)
+               refine_k=10, topk=2, context=0.3, stretch=True)
     assert len(r) == 2
     n = r[0].normalized(img.shape[1], img.shape[0])
     assert all(0.0 <= v <= 1.0 for v in n)
 
 
+
+
+def test_video_parallel_frames():
+    from gbs import search_video
+    T, H, W = 6, 160, 224
+    frames, truths = [], []
+    for t in range(T):
+        x1, y1 = 20 + 22 * t, 40 + 8 * t
+        box = (x1, y1, x1 + 50, y1 + 44)
+        img = torch.zeros(H, W)
+        img[box[1]:box[3], box[0]:box[2]] = 1.0
+        img += 0.05 * torch.rand(
+            H, W, generator=torch.Generator().manual_seed(t))
+        frames.append(img.clamp(0, 1))
+        truths.append(box)
+    per_frame = search_video(frames, scorers.blob("bright"),
+                             init="shotgun", n_boxes=192,
+                             refine_k=8, context=0.3,
+                             stretch=True, seed=3)
+    assert len(per_frame) == T
+    ious = [iou(per_frame[t][0].box, truths[t]) for t in range(T)]
+    assert min(ious) >= 0.7, ious
+
+
 if __name__ == "__main__":
-    for f in (test_grid_mode, test_shotgun_mode, test_normalized_and_topk):
+    for f in (test_grid_mode, test_shotgun_mode, test_normalized_and_topk,
+              test_video_parallel_frames):
         f()
         print(f.__name__, "ok")
