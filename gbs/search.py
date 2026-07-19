@@ -122,8 +122,9 @@ def search(image: torch.Tensor, scorer: Scorer, *, init: str = "grid",
            schedule: Sequence[tuple[float, int]] = DEFAULT_SCHEDULE,
            scales: Sequence[float] | None = None,
            min_size: float = 4.0, topk: int = 1, context: float = 0.0,
-           stretch: bool = False,
-           seed: int | None = 1234) -> list[BoxResult]:
+           stretch: bool = False, seed: int | None = 1234,
+           trace: list | None = None,
+           trace_every: int = 5) -> list[BoxResult]:
     """Find the box(es) maximizing `scorer` in `image`.
 
     image: (H, W) or (1, H, W) float tensor in [0, 1].
@@ -131,8 +132,20 @@ def search(image: torch.Tensor, scorer: Scorer, *, init: str = "grid",
     context: surround fraction passed to the crop; match the scorer's
     expectation (gbs.scorers.blob defaults to 0.3). Pair blob-style
     scorers with stretch=True (see gaussian_crop).
+    trace: pass a list to record the search trajectory for
+    visualization — it receives dicts {"stage", "boxes" [cx,cy,w,h
+    rows], ...}: the seed cloud once, the NMS survivors, then the
+    refining population every `trace_every` optimizer steps.
     Returns `topk` BoxResults, best first, NMS-separated.
     """
+
+    def snap(stage, **kw):
+        if trace is not None:
+            trace.append({"stage": stage,
+                          "boxes": torch.stack([cx, cy, w, h],
+                                               dim=1).detach().cpu()
+                          .tolist() if stage == "refine" else
+                          kw.pop("boxes"), **kw})
     if image.dim() == 3:
         image = image[0]
     image2d = image.detach().float()
@@ -149,11 +162,15 @@ def search(image: torch.Tensor, scorer: Scorer, *, init: str = "grid",
     else:
         raise ValueError(f"unknown init mode: {init!r}")
     s = s.to(image2d.device)
+    if trace is not None:
+        trace.append({"stage": "seeds", "boxes": s.cpu().tolist()})
 
     with torch.no_grad():
         coarse = _score(image2d, scorer, s[:, 0], s[:, 1], s[:, 2],
                         s[:, 3], 1.2 * sscale, out, context, stretch)
     s = _nms(s, coarse, keep=max(refine_k, topk))
+    if trace is not None:
+        trace.append({"stage": "nms", "boxes": s.cpu().tolist()})
 
     cx = s[:, 0].clone().requires_grad_(True)
     cy = s[:, 1].clone().requires_grad_(True)
@@ -162,6 +179,7 @@ def search(image: torch.Tensor, scorer: Scorer, *, init: str = "grid",
     opt = torch.optim.Adam([cx, cy, w, h], lr=2.0 * sscale)
 
     max_size = 0.9 * max(H, W)
+    gstep = 0
     for sigma, steps in schedule:
         sig = sigma * sscale
         for g in opt.param_groups:
@@ -176,6 +194,9 @@ def search(image: torch.Tensor, scorer: Scorer, *, init: str = "grid",
                 cy.clamp_(4, H - 4)
                 w.clamp_(min_size, max_size)
                 h.clamp_(min_size, max_size)
+            if trace is not None and gstep % trace_every == 0:
+                snap("refine", sigma=float(sig), step=gstep)
+            gstep += 1
 
     with torch.no_grad():
         final = _score(image2d, scorer, cx, cy, w, h,
