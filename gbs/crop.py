@@ -24,8 +24,9 @@ def gaussian_crop(image2d: torch.Tensor, x1: torch.Tensor,
                   chunk: int = 256) -> torch.Tensor:
     """Crop a batch of boxes from one image, differentiably.
 
-    image2d: (H, W) float. x1,y1,x2,y2: (B,) box corners in pixels.
-    Returns (B, 1, out, out). Separable: cost is O(B*out*(H+W)).
+    image2d: (H, W) or (C, H, W) float. x1,y1,x2,y2: (B,) box corners
+    in pixels. Returns (B, C, out, out) (C=1 for a 2-D image).
+    Separable: cost is O(B*C*out*(H+W)).
 
     context > 0 widens the sampled region by that fraction around the
     box center (e.g. 0.3 -> a 30% surround band), letting a scorer see
@@ -53,7 +54,10 @@ def gaussian_crop(image2d: torch.Tensor, x1: torch.Tensor,
         hh = (y2 - y1) * (0.5 * (1.0 + context))
         x1, x2 = cx - wh, cx + wh
         y1, y2 = cy - hh, cy + hh
-    H, W = image2d.shape
+    chan = image2d.dim() == 3
+    if not chan:
+        image2d = image2d.unsqueeze(0)
+    C, H, W = image2d.shape
     dev = image2d.device
     inner = out * (1.0 - 2.0 * MARGIN)
     w = (x2 - x1).clamp(min=1.0)
@@ -85,8 +89,8 @@ def gaussian_crop(image2d: torch.Tensor, x1: torch.Tensor,
     Wx = Wx / (Wx.sum(-1, keepdim=True) + 1e-8)
     Wy = Wy / (Wy.sum(-1, keepdim=True) + 1e-8)
 
-    m1 = torch.matmul(Wy, image2d)             # (B, out, W)
-    crop = torch.matmul(m1, Wx.transpose(1, 2))
+    m1 = torch.einsum("boh,chw->bcow", Wy, image2d)   # (B, C, out, W)
+    crop = torch.einsum("bcow,btw->bcot", m1, Wx)
 
     if not stretch:                            # soft letterbox mask
         k = 2.0
@@ -94,8 +98,8 @@ def gaussian_crop(image2d: torch.Tensor, x1: torch.Tensor,
             torch.sigmoid(k * (x_off[:, None] + content_w[:, None] - j[None, :]))
         my = torch.sigmoid(k * (j[None, :] - y_off[:, None])) * \
             torch.sigmoid(k * (y_off[:, None] + content_h[:, None] - j[None, :]))
-        crop = crop * (my[:, :, None] * mx[:, None, :])
-    return crop.unsqueeze(1)
+        crop = crop * (my[:, :, None] * mx[:, None, :]).unsqueeze(1)
+    return crop
 
 
 def gaussian_crop_frames(frames: torch.Tensor, frame_idx: torch.Tensor,

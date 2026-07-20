@@ -117,7 +117,8 @@ def _nms(seeds: torch.Tensor, scores: torch.Tensor,
     return seeds[kept]
 
 
-def search(image: torch.Tensor, scorer: Scorer, *, init: str = "grid",
+def search(image: torch.Tensor, scorer: Scorer, *,
+           init: str | torch.Tensor = "grid",
            n_boxes: int = 512, refine_k: int = 12, out: int = 32,
            schedule: Sequence[tuple[float, int]] = DEFAULT_SCHEDULE,
            scales: Sequence[float] | None = None,
@@ -127,8 +128,11 @@ def search(image: torch.Tensor, scorer: Scorer, *, init: str = "grid",
            trace_every: int = 5) -> list[BoxResult]:
     """Find the box(es) maximizing `scorer` in `image`.
 
-    image: (H, W) or (1, H, W) float tensor in [0, 1].
-    init: "grid" (tiled, exhaustive) or "shotgun" (random, n_boxes).
+    image: (H, W) float tensor in [0, 1]; (C, H, W) also accepted
+    (RGB scorers) — crops then come out (B, C, out, out).
+    init: "grid" (tiled, exhaustive), "shotgun" (random, n_boxes), or
+    an (N, 4) tensor of [cx, cy, w, h] seed boxes (e.g. from a
+    saliency map or detector) to refine directly.
     context: surround fraction passed to the crop; match the scorer's
     expectation (gbs.scorers.blob defaults to 0.3). Pair blob-style
     scorers with stretch=True (see gaussian_crop).
@@ -146,16 +150,16 @@ def search(image: torch.Tensor, scorer: Scorer, *, init: str = "grid",
                                                dim=1).detach().cpu()
                           .tolist() if stage == "refine" else
                           kw.pop("boxes"), **kw})
-    if image.dim() == 3:
-        image = image[0]
     image2d = image.detach().float()
-    H, W = image2d.shape
+    H, W = image2d.shape[-2:]
     sscale = min(H, W) / 256.0
 
     gen = None
     if seed is not None:
         gen = torch.Generator().manual_seed(seed)
-    if init == "grid":
+    if torch.is_tensor(init):
+        s = init.float()
+    elif init == "grid":
         s = seeds_grid(H, W, scales=scales or (0.09, 0.14, 0.20, 0.28))
     elif init == "shotgun":
         s = seeds_shotgun(H, W, n=n_boxes, generator=gen)

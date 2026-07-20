@@ -32,7 +32,7 @@ def blob(polarity: str = "bright", context: float = 0.3,
     (scanned ink on white pages) — the crop is inverted first.
     """
     def scorer(crops: torch.Tensor) -> torch.Tensor:
-        x = crops[:, 0]
+        x = crops.mean(1)
         if polarity == "dark":
             x = 1.0 - x
         out = x.shape[-1]
@@ -64,7 +64,7 @@ def template(patch: torch.Tensor) -> Callable:
     t = t / (t.norm() + 1e-8)
 
     def scorer(crops: torch.Tensor) -> torch.Tensor:
-        x = crops[:, 0]
+        x = crops.mean(1)
         x = x - x.mean((1, 2), keepdim=True)
         x = x / (x.flatten(1).norm(dim=1)[:, None, None] + 1e-8)
         return (x * t.to(x.device)).sum((1, 2))
