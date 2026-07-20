@@ -54,20 +54,22 @@ def blob(polarity: str = "bright", context: float = 0.3,
 def template(patch: torch.Tensor) -> Callable:
     """Normalized cross-correlation against a reference crop.
 
-    patch: (out, out) or (1, out, out) float in [0, 1] — e.g. a known
-    figure thumbnail or object exemplar, letterboxed the same way.
+    patch: (out, out), (1, out, out) or (3, out, out) float in [0, 1].
+    An RGB patch matches in color — decisive for small objects whose
+    strongest cue is hue (a red-handled curling rock on white ice).
     """
     t = patch.detach().float()
-    if t.dim() == 3:
-        t = t[0]
+    if t.dim() == 2:
+        t = t[None]
+    C = t.shape[0]
     t = t - t.mean()
     t = t / (t.norm() + 1e-8)
 
     def scorer(crops: torch.Tensor) -> torch.Tensor:
-        x = crops.mean(1)
-        x = x - x.mean((1, 2), keepdim=True)
-        x = x / (x.flatten(1).norm(dim=1)[:, None, None] + 1e-8)
-        return (x * t.to(x.device)).sum((1, 2))
+        x = crops if C > 1 else crops.mean(1, keepdim=True)
+        x = x - x.mean((1, 2, 3), keepdim=True)
+        x = x / (x.flatten(1).norm(dim=1)[:, None, None, None] + 1e-8)
+        return (x * t.to(x.device)).sum((1, 2, 3))
     return scorer
 
 
